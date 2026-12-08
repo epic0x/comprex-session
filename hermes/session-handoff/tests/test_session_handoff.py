@@ -220,5 +220,98 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(sh.session_meta(str(db), "a")["title"], "T")
 
 
+class _Store:
+    """Sync SessionStore stand-in: the calls the plugin makes on cores without async hook dispatch."""
+
+    def __init__(self, tokens):
+        self.entry = types.SimpleNamespace(session_id="old1", last_prompt_tokens=tokens, display_name="T",
+                                           model_override={"model": "m"})
+        self._db = None
+        self.resets, self.overrides = [], []
+
+    def lookup_by_session_key(self, key):
+        return self.entry
+
+    def reset_session(self, key):
+        self.resets.append(key)
+        self.entry = types.SimpleNamespace(session_id="new1", last_prompt_tokens=0, display_name="T",
+                                           model_override=None)
+        return self.entry
+
+    def set_model_override(self, key, override):
+        self.overrides.append(override)
+
+
+class _Gateway:
+    def __init__(self, store, running=False, authorized=True):
+        self.session_store, self._running, self._authorized = store, running, authorized
+
+    def _session_key_for_source(self, source):
+        return "agent:main:discord:thread:c:t1"
+
+    def _is_session_running(self, key):
+        return self._running
+
+    def _is_user_authorized(self, source):  # older cores: no _is_user_authorized_for_source
+        return self._authorized
+
+
+class SyncDispatchTests(unittest.TestCase):
+    """Cores whose gateway calls the sync invoke_hook never await an async callback."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._home = sh._hermes_home
+        sh._hermes_home = lambda: Path(self.tmp.name)
+
+    def tearDown(self):
+        sh._hermes_home = self._home
+        self.tmp.cleanup()
+
+    def _event(self, text="next"):
+        return types.SimpleNamespace(source=types.SimpleNamespace(
+            platform=types.SimpleNamespace(value="discord"), chat_type="thread", thread_id="t1",
+            chat_name="T", user_id="u"), text=text, internal=False)
+
+    def test_sync_hook_is_plain_function(self):
+        import inspect
+        self.assertFalse(inspect.iscoroutinefunction(sh.on_pre_gateway_dispatch_sync))
+        self.assertTrue(inspect.iscoroutinefunction(sh.on_pre_gateway_dispatch))
+
+    def test_register_picks_the_hook_the_core_can_run(self):
+        hooks = {}
+        ctx = types.SimpleNamespace(register_hook=lambda name, cb: hooks.__setitem__(name, cb),
+                                    get_config=lambda k, d=None: d)
+        real = sh.core_awaits_async_hooks
+        try:
+            sh.core_awaits_async_hooks = lambda: False
+            sh.register(ctx)
+            self.assertIs(hooks["pre_gateway_dispatch"], sh.on_pre_gateway_dispatch_sync)
+            sh.core_awaits_async_hooks = lambda: True
+            sh.register(ctx)
+            self.assertIs(hooks["pre_gateway_dispatch"], sh.on_pre_gateway_dispatch)
+            self.assertIs(hooks["pre_llm_call"], sh.on_pre_llm_call)
+        finally:
+            sh.core_awaits_async_hooks = real
+            sh._CTX = None
+
+    def test_sync_handoff_over_threshold(self):
+        store = _Store(150_000)
+        self.assertIsNone(sh.on_pre_gateway_dispatch_sync(event=self._event(), gateway=_Gateway(store)))
+        self.assertEqual(store.resets, ["agent:main:discord:thread:c:t1"])
+        self.assertEqual(store.overrides, [{"model": "m"}])
+        note = sh.on_pre_llm_call(session_id="new1", is_first_turn=True)["context"]
+        self.assertIn("continues session old1", note)
+
+    def test_sync_skips_below_threshold_running_slash_and_unauthorized(self):
+        for store, gw, ev in ((_Store(100), None, self._event()),
+                              (_Store(150_000), "running", self._event()),
+                              (_Store(150_000), None, self._event("/new")),
+                              (_Store(150_000), "denied", self._event())):
+            g = _Gateway(store, running=gw == "running", authorized=gw != "denied")
+            sh.on_pre_gateway_dispatch_sync(event=ev, gateway=g)
+            self.assertEqual(store.resets, [])
+
+
 if __name__ == "__main__":
     unittest.main()

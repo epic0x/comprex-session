@@ -1,5 +1,5 @@
 name: session-handoff
-version: 1.0.0
+version: 1.0.1
 description: "Comprex session: when a chat's last prompt passes a token threshold, the next inbound message (never mid-turn) retires the session and opens a fresh one whose first prompt carries a short deterministic note pointing at the old session id. No summary model call. The note lists sub-agents that have not reported back so the fresh session does not redo their work."
 author: Jean-Claude Aoun (epic0x)
 license: MIT

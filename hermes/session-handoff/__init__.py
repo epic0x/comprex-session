@@ -51,6 +51,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -69,6 +70,8 @@ DEFAULTS: Dict[str, Any] = {
 }
 _CTX: Any = None
 _KEY_LOCKS: Dict[str, asyncio.Lock] = {}
+_SYNC_KEY_LOCKS: Dict[str, threading.Lock] = {}
+_SYNC_LOCKS_GUARD = threading.Lock()
 
 # ----------------------------------------------------------------------------------------------
 # Config / paths
@@ -452,9 +455,19 @@ def build_note(*, old_session_id: str, thread_title: str, rows: List[Dict[str, A
 # ----------------------------------------------------------------------------------------------
 
 
+def _db_for(store: Any, key: str) -> Any:
+    """The SessionDB serving ``key``: ``_db_for_key`` on multi-profile cores, ``_db`` on older ones."""
+    finder = getattr(store, "_db_for_key", None)
+    if callable(finder):
+        with contextlib.suppress(Exception):
+            return finder(key)
+        return None
+    return getattr(store, "_db", None)
+
+
 def _db_path_for(store: Any, key: str) -> str:
     with contextlib.suppress(Exception):
-        db = store._db_for_key(key)
+        db = _db_for(store, key)
         if db is not None and getattr(db, "db_path", None):
             return str(db.db_path)
     return str(_hermes_home() / "state.db")
@@ -477,7 +490,7 @@ def _ended_by_boundary(store: Any, key: str, session_id: str) -> bool:
     """The routed row was ended out-of-band (e.g. an operator's end_session(..., 'session_reset')).
     Core would open a fresh session WITHOUT any pointer; hand it off so the note is delivered."""
     try:
-        db = store._db_for_key(key)
+        db = _db_for(store, key)
         row = db.get_session(session_id) if db is not None else None
     except Exception:
         return False
@@ -506,11 +519,15 @@ def session_key_of(db_path: str, session_id: str) -> Optional[str]:
 
 
 async def _stage_note_for_unrouted_key(store: Any, source: Any, key: str, settings: Dict[str, Any]) -> None:
+    await asyncio.to_thread(_stage_note_for_unrouted_key_sync, store, source, key, settings)
+
+
+def _stage_note_for_unrouted_key_sync(store: Any, source: Any, key: str, settings: Dict[str, Any]) -> None:
     """After a restart core prunes routes whose row was ended out-of-band; the next message then
     opens a parentless session. Stage a note by routing key so that first turn still gets a pointer.
     A user /new always leaves a NEWER successor row, so it never matches here."""
     db_path = _db_path_for(store, key)
-    row = await asyncio.to_thread(latest_row_for_key, db_path, key)
+    row = latest_row_for_key(db_path, key)
     if not row or not row.get("end_reason") or row["end_reason"] in _CORE_HEALED_END_REASONS:
         return
     if row["end_reason"] in ("compression",) or not row.get("message_count"):
@@ -518,7 +535,7 @@ async def _stage_note_for_unrouted_key(store: Any, source: Any, key: str, settin
     with _locked():
         if _read_ledger().get("pending_by_key", {}).get(key, {}).get("old_session_id") == row["id"]:
             return
-    rows = await asyncio.to_thread(read_recent_rows, db_path, row["id"], int(settings.get("scan_messages") or 60))
+    rows = read_recent_rows(db_path, row["id"], int(settings.get("scan_messages") or 60))
     title = getattr(source, "chat_name", None) or row.get("title") or row.get("display_name") or ""
     note = build_note(old_session_id=row["id"], thread_title=str(title), rows=rows,
                       message_count=row.get("message_count"), sub_agents=sub_agents_for_key(key),
@@ -531,25 +548,43 @@ async def _stage_note_for_unrouted_key(store: Any, source: Any, key: str, settin
     logger.info("session-handoff: staged note for %s (previous %s ended %s)", key, row["id"], row["end_reason"])
 
 
-async def perform_handoff(gateway: Any, source: Any, session_key: str, entry: Any, reason: str) -> Optional[Any]:
-    """Retire ``entry`` and route ``session_key`` to a fresh session. Returns the new entry."""
-    store = gateway.session_store
+def _note_for_entry(store: Any, source: Any, session_key: str, entry: Any) -> str:
+    """Build the continuity note for the routed ``entry`` (read-only state.db access)."""
     old_sid = entry.session_id
     tokens = int(getattr(entry, "last_prompt_tokens", 0) or 0)
     db_path = _db_path_for(store, session_key)
     settings = load_settings()
     try:
-        rows = await asyncio.to_thread(read_recent_rows, db_path, old_sid, int(settings.get("scan_messages") or 60))
-        meta = await asyncio.to_thread(session_meta, db_path, old_sid)
+        rows = read_recent_rows(db_path, old_sid, int(settings.get("scan_messages") or 60))
+        meta = session_meta(db_path, old_sid)
     except Exception:
         logger.warning("session-handoff: could not read old session %s; note will be minimal", old_sid, exc_info=True)
         rows, meta = [], {}
     title = (getattr(source, "chat_name", None) or getattr(entry, "display_name", None)
              or meta.get("title") or meta.get("display_name") or "")
-    note = build_note(old_session_id=old_sid, thread_title=str(title), rows=rows,
+    return build_note(old_session_id=old_sid, thread_title=str(title), rows=rows,
                       last_prompt_tokens=tokens, message_count=meta.get("message_count"),
                       sub_agents=sub_agents_for_key(session_key),
                       work_item_patterns=settings.get("work_item_patterns"))
+
+
+def _authorized(gateway: Any, source: Any) -> bool:
+    """Same sender check core runs after this hook. Older cores only have ``_is_user_authorized``."""
+    for name in ("_is_user_authorized_for_source", "_is_user_authorized"):
+        fn = getattr(gateway, name, None)
+        if callable(fn):
+            with contextlib.suppress(Exception):
+                return bool(fn(source))
+            return True
+    return True
+
+
+async def perform_handoff(gateway: Any, source: Any, session_key: str, entry: Any, reason: str) -> Optional[Any]:
+    """Retire ``entry`` and route ``session_key`` to a fresh session. Returns the new entry."""
+    store = gateway.session_store
+    old_sid = entry.session_id
+    tokens = int(getattr(entry, "last_prompt_tokens", 0) or 0)
+    note = await asyncio.to_thread(_note_for_entry, store, source, session_key, entry)
     model_override = getattr(entry, "model_override", None)
 
     # Re-check after the awaits above: an internal event may have started a turn meanwhile.
@@ -613,9 +648,8 @@ async def on_pre_gateway_dispatch(event=None, gateway=None, session_store=None, 
                 stale = await asyncio.to_thread(_ended_by_boundary, store, key, entry.session_id)
                 if not stale:
                     return None
-            with contextlib.suppress(Exception):
-                if not gateway._is_user_authorized_for_source(source):
-                    return None
+            if not _authorized(gateway, source):
+                return None
             ok, reason = should_handoff(
                 last_prompt_tokens=getattr(entry, "last_prompt_tokens", 0), settings=settings,
                 running=bool(gateway._is_session_running(key)),
@@ -655,8 +689,161 @@ def on_pre_llm_call(session_id=None, is_first_turn=None, **_kw):
     return None
 
 
+# ----------------------------------------------------------------------------------------------
+# Sync path for cores whose gateway calls the sync ``invoke_hook`` (no ``lifecycle.ainvoke_hook``)
+# ----------------------------------------------------------------------------------------------
+# Those cores append an ``async def`` callback's coroutine to the results without awaiting it, so the
+# async hook above never runs there. The sync twin does the same work with the store's sync API, on
+# the gateway's event-loop thread: a few read-only SQLite reads plus one reset, like core ``/new``.
+
+
+def _sync_key_lock(key: str) -> threading.Lock:
+    with _SYNC_LOCKS_GUARD:
+        return _SYNC_KEY_LOCKS.setdefault(key, threading.Lock())
+
+
+_BACKGROUND: set = set()
+
+
+async def _session_boundary_hooks(gateway: Any, source: Any, session_key: str, old_sid: str, new_sid: str) -> None:
+    """What core ``/new`` fires at a session boundary: finalize the old session, then
+    ``session:end`` and ``session:reset``. Uses the core helper when it exists."""
+    fire = getattr(gateway, "_fire_session_reset_hooks", None)
+    if callable(fire):
+        await fire(source, session_key, old_sid, new_sid)
+        return
+    platform = _platform_of(source)
+    finalize = getattr(gateway, "_finalize_session_off_loop", None)
+    if callable(finalize):
+        with contextlib.suppress(Exception):
+            await finalize(session_id=old_sid, platform=platform, reason="new_session",
+                           old_session_id=old_sid, new_session_id=new_sid)
+    hooks = getattr(gateway, "hooks", None)
+    if hooks is not None and callable(getattr(hooks, "emit", None)):
+        payload = {"platform": platform, "user_id": getattr(source, "user_id", None), "session_key": session_key}
+        await hooks.emit("session:end", dict(payload))
+        await hooks.emit("session:reset", dict(payload))
+
+
+def _schedule_boundary_hooks(gateway: Any, source: Any, session_key: str, old_sid: str, new_sid: str) -> None:
+    """The sync hook runs on the gateway loop thread and cannot await: schedule the hooks on it."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def _run() -> None:
+        try:
+            await _session_boundary_hooks(gateway, source, session_key, old_sid, new_sid)
+        except Exception:
+            logger.warning("session-handoff: session boundary hooks failed", exc_info=True)
+
+    task = loop.create_task(_run())
+    _BACKGROUND.add(task)
+    task.add_done_callback(_BACKGROUND.discard)
+
+
+def perform_handoff_sync(gateway: Any, source: Any, session_key: str, entry: Any, reason: str) -> Optional[Any]:
+    """Sync twin of :func:`perform_handoff` (core reset path, same ledger record)."""
+    store = gateway.session_store
+    old_sid = entry.session_id
+    tokens = int(getattr(entry, "last_prompt_tokens", 0) or 0)
+    note = _note_for_entry(store, source, session_key, entry)
+    model_override = getattr(entry, "model_override", None)
+    with contextlib.suppress(Exception):
+        if gateway._is_session_running(session_key):
+            logger.info("session-handoff: %s became busy; deferring", session_key)
+            return None
+    current = store.lookup_by_session_key(session_key)
+    if current is None or current.session_id != old_sid:
+        return None
+    new_entry = store.reset_session(session_key)
+    if new_entry is None:
+        return None
+    with contextlib.suppress(Exception):
+        gateway._evict_cached_agent(session_key)
+    if model_override:
+        with contextlib.suppress(Exception):
+            store.set_model_override(session_key, model_override)
+    with contextlib.suppress(Exception):
+        gateway._sync_telegram_topic_binding(source, new_entry, reason="session-handoff")
+    record_handoff(new_session_id=new_entry.session_id, old_session_id=old_sid, session_key=session_key,
+                   note=note, last_prompt_tokens=tokens, reason=reason)
+    _schedule_boundary_hooks(gateway, source, session_key, old_sid, new_entry.session_id)
+    with contextlib.suppress(Exception):
+        from hermes_cli.lifecycle import invoke_hook
+        invoke_hook("on_session_reset", session_id=new_entry.session_id, reason="session_handoff",
+                    platform=_platform_of(source), old_session_id=old_sid, new_session_id=new_entry.session_id)
+    logger.info("session-handoff: %s retired %s -> %s (%s, last_prompt_tokens=%d)",
+                session_key, old_sid, new_entry.session_id, reason, tokens)
+    return new_entry
+
+
+def on_pre_gateway_dispatch_sync(event=None, gateway=None, session_store=None, **_kw):
+    """Sync twin of :func:`on_pre_gateway_dispatch`. Never rewrites or drops the event."""
+    try:
+        if event is None or gateway is None or getattr(event, "internal", False):
+            return None
+        source = getattr(event, "source", None)
+        settings = load_settings()
+        if source is None or not settings.get("enabled", True) or not eligible_source(source, settings):
+            return None
+        if (getattr(event, "text", "") or "").lstrip().startswith("/"):
+            return None
+        store = getattr(gateway, "session_store", None)
+        if store is None:
+            return None
+        key = gateway._session_key_for_source(source)
+        with _sync_key_lock(key):
+            entry = store.lookup_by_session_key(key)
+            if entry is None:
+                _stage_note_for_unrouted_key_sync(store, source, key, settings)
+                return None
+            forced = key in _forced_keys()
+            stale = False
+            tokens = int(getattr(entry, "last_prompt_tokens", 0) or 0)
+            if not forced and tokens < int(settings["threshold_tokens"]):
+                if tokens > 0:
+                    reset_chain(key)
+                stale = _ended_by_boundary(store, key, entry.session_id)
+                if not stale:
+                    return None
+            if not _authorized(gateway, source):
+                return None
+            ok, reason = should_handoff(
+                last_prompt_tokens=tokens, settings=settings,
+                running=bool(gateway._is_session_running(key)),
+                live_delegation=_live_delegation(key, entry.session_id), forced=forced or stale,
+                consecutive=consecutive_handoffs(key))
+            if stale and ok:
+                reason = "row_already_ended"
+            if not ok:
+                if reason in ("turn_running", "live_delegation", "max_consecutive_handoffs"):
+                    logger.info("session-handoff: deferring %s (%s)", key, reason)
+                return None
+            new_entry = perform_handoff_sync(gateway, source, key, entry, reason)
+            if new_entry is not None and forced:
+                _clear_forced_key(key)
+    except Exception:
+        logger.warning("session-handoff: pre_gateway_dispatch failed (message proceeds normally)", exc_info=True)
+    return None
+
+
+def core_awaits_async_hooks() -> bool:
+    """True when the gateway awaits ``async def`` hook callbacks (``hermes_cli.lifecycle.ainvoke_hook``)."""
+    try:
+        from hermes_cli import lifecycle
+    except Exception:
+        return False
+    return callable(getattr(lifecycle, "ainvoke_hook", None))
+
+
 def register(ctx) -> None:
     global _CTX
     _CTX = ctx
-    ctx.register_hook("pre_gateway_dispatch", on_pre_gateway_dispatch)
+    if core_awaits_async_hooks():
+        ctx.register_hook("pre_gateway_dispatch", on_pre_gateway_dispatch)
+    else:
+        ctx.register_hook("pre_gateway_dispatch", on_pre_gateway_dispatch_sync)
+        logger.info("session-handoff: core has no async hook dispatch; using the sync dispatch hook")
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
