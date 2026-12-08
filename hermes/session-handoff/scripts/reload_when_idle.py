@@ -23,7 +23,12 @@ while time.time() < deadline:
     out = subprocess.run([HERMES_BIN, "sessions", "active"], capture_output=True, text=True).stdout
     busy = [line for line in out.splitlines() if line.startswith("gateway:")]
     if not busy:
-        from gateway.control_socket import reload_gateway_plugins
+        try:
+            from gateway.control_socket import reload_gateway_plugins
+        except ImportError:
+            print("this Hermes has no reload-plugins control socket; restart the gateway service "
+                  "when no turn is running")
+            sys.exit(2)
         ans = reload_gateway_plugins(HERMES_HOME) or {}
         print(time.strftime("%H:%M:%S"), "reloaded:", ans.get("reloaded"),
               "session-handoff loaded:", "session-handoff" in (ans.get("plugins") or []),

@@ -71,6 +71,10 @@ This repo has two plugins and one skill:
    HERMES_SRC=<path to the Hermes source> python hermes/session-handoff/scripts/reload_when_idle.py
    ```
 
+   Older Hermes cores have no `reload-plugins` control socket. On those, restart the gateway service when no turn is running.
+
+Older Hermes cores call `pre_gateway_dispatch` callbacks without awaiting them (no `hermes_cli.lifecycle.ainvoke_hook`). The plugin detects this at load time and registers a sync version of the dispatch hook, so the same folder works on both.
+
 To test on one chat, write `{"session_keys": ["<routing key>"]}` to `$HERMES_HOME/session-handoff/force.json`. That chat hands off on its next message.
 
 To check the note on a copy of your state without touching the live one:
