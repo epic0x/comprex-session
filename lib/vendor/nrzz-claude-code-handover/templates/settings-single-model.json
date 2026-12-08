@@ -1,0 +1,7 @@
+{
+  "effortLevel": "medium",
+  "modelSettings": {
+    "<the model id from Step 1>": { "effortLevel": "medium" }
+  },
+  "cleanupPeriodDays": 365
+}

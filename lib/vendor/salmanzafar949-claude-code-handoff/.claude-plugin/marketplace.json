@@ -1,0 +1,17 @@
+{
+  "name": "claude-code-handoff",
+  "description": "handoff: before Claude Code's context fills up, the agent writes a handoff and takes off from it.",
+  "owner": {
+    "name": "Salman Zafar",
+    "url": "https://github.com/salmanzafar949"
+  },
+  "plugins": [
+    {
+      "name": "handoff",
+      "source": "./handoff",
+      "description": "Before the context fills up, the agent writes a handoff, the context is cleared, and it takes off from that handoff instead of a generic summary",
+      "version": "0.1.2",
+      "license": "MIT"
+    }
+  ]
+}

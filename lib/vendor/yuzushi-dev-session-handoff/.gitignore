@@ -1,0 +1,16 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+benchmark/generated*/
+benchmark/results*/
+handoffs/
+
+# Internal plans, pilot reports, benchmark results, and scratch patches.
+# Never tracked; public docs live in docs/ and benchmark/ (harness only).
+.internal/
+.sando/
+.orca/
+
+# Local git worktrees for isolated feature work.
+.worktrees/

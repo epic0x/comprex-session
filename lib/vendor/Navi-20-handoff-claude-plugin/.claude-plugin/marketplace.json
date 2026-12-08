@@ -1,0 +1,8 @@
+{
+  "name": "handoff-local",
+  "owner": { "name": "Naveen" },
+  "description": "Local marketplace for the handoff plugin: automatic handoff.md on every compaction.",
+  "plugins": [
+    { "name": "handoff", "source": "./", "description": "Auto handoff.md before/after compaction + /handoff skill", "version": "1.1.0" }
+  ]
+}

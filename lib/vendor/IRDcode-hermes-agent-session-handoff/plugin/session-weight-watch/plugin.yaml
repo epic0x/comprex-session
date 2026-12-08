@@ -1,0 +1,25 @@
+name: session-weight-watch
+version: "2.0.0"
+description: >-
+  Measures how close a Hermes session is to the token limit that ends it (the
+  compaction trigger, or the provider's hard limit when compression is off) and,
+  when the end is genuinely near, injects a one-shot instruction telling the
+  agent to offer a handoff via the long-session-handoff skill. Context is the
+  only signal that can trigger the offer; rows, tool calls and active hours only
+  sharpen urgency. Read-only against state.db, never fires in subagents or cron
+  runs, and offers at most once per escalation band per session.
+author: IRDkiya
+license: MIT
+homepage: https://github.com/IRDcode/hermes-agent-session-handoff
+kind: standalone
+platforms:
+  - linux
+  - macos
+  - windows
+tags:
+  - session-management
+  - context
+  - handoff
+  - continuity
+hooks:
+  - pre_llm_call

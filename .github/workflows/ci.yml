@@ -1,0 +1,36 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  hermes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -v
+        working-directory: hermes/session-handoff
+  openclaw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: openclaw
+      - run: npm run typecheck
+        working-directory: openclaw
+      - run: npm test
+        working-directory: openclaw
+  no-vendor-imports:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Our code must not import from lib/vendor
+        run: "! grep -rnE 'lib/vendor|vendor/' hermes openclaw/src openclaw/test --include=*.py --include=*.ts"

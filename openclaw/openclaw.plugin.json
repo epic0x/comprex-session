@@ -1,0 +1,89 @@
+{
+  "id": "comprex-session",
+  "name": "Comprex session",
+  "description": "Hands off long chats to a fresh session instead of compacting them. The fresh session gets a short note that points at the old one.",
+  "categories": [
+    "other"
+  ],
+  "activation": {
+    "onStartup": true
+  },
+  "enabledByDefault": false,
+  "contracts": {
+    "conversationAccess": [
+      "read"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": true
+      },
+      "thresholdTokens": {
+        "type": "integer",
+        "minimum": 1,
+        "default": 120000,
+        "description": "Hand off when the last prompt of a turn used at least this many tokens."
+      },
+      "channels": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxItems": 32,
+        "description": "Channel ids to watch. Empty means all channels."
+      },
+      "discordThreadsOnly": {
+        "type": "boolean",
+        "default": true
+      },
+      "maxConsecutiveHandoffs": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 3
+      },
+      "idleMs": {
+        "type": "integer",
+        "minimum": 0,
+        "default": 5000
+      },
+      "workItemPatterns": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "maxItems": 16
+      },
+      "scanMessages": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 500,
+        "default": 60
+      },
+      "gatewayUrl": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "uiHints": {
+    "thresholdTokens": {
+      "label": "Token threshold",
+      "help": "Prompt size that triggers a handoff after the turn ends."
+    },
+    "channels": {
+      "label": "Channels",
+      "help": "For example discord, telegram. Leave empty for all."
+    },
+    "workItemPatterns": {
+      "label": "Work item patterns",
+      "help": "Regexes for ticket ids to list in the note."
+    }
+  }
+}

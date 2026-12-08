@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+title: hermes-agent-session-handoff
+message: >-
+  If you use this software or its findings in your own work, please cite it
+  using the metadata below.
+type: software
+authors:
+  - alias: IRDkiya
+    given-names: Kiya
+repository-code: "https://github.com/IRDcode/hermes-agent-session-handoff"
+abstract: >-
+  Measures how close a Hermes Agent session is to the token limit that ends it —
+  the in-place compaction trigger, or the provider's hard limit when compression
+  is disabled — and, when the end is genuinely near, exports the whole session to
+  disk and continues in a fresh session that reads the parent transcript in full
+  before doing anything else.
+
+  Because Hermes archives compacted turns rather than deleting them, the export
+  also recovers context that earlier compactions had already removed from the
+  live conversation.
+
+  Includes measured corrections to three ways a session-weight detector can lie
+  to itself: counting archived rows as live context (2-4x overcount on real
+  sessions), scoring elapsed time instead of active working time (a 15.98 hour
+  span containing 1.55 hours of work), and counting compaction markers by
+  substring search, which matches the agent's own tool output.
+keywords:
+  - hermes-agent
+  - context-management
+  - session-management
+  - context-window
+  - llm-tooling
+  - agent-tooling
+  - developer-tools
+license: MIT

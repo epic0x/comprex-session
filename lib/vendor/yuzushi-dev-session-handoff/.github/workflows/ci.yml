@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Smoke Codex 0.153.4
+        run: |
+          curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_RELEASE=0.153.4 CODEX_NON_INTERACTIVE=1 sh
+          python3 bin/session-handoff setup --client codex --yes
+          test ! -L "$HOME/.local/bin/codex"
+          test "$(codex --version)" = "codex-cli 0.153.4"
+
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+
+      - name: Allow Bubblewrap user namespaces
+        run: |
+          if sudo sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if sudo sysctl -n kernel.unprivileged_userns_clone >/dev/null 2>&1; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+
+      - name: Check Bubblewrap sandbox
+        run: bwrap --die-with-parent --ro-bind / / --dev /dev --proc /proc -- true
+
+      - name: Install test tooling
+        run: python -m pip install --disable-pip-version-check pytest ruff
+
+      - name: Lint
+        run: python -m ruff check . bin/session-handoff
+
+      - name: Run test suite
+        run: python -m pytest -q
+
+      - name: Check Python syntax
+        run: python -m compileall -q bin server hooks
+
+  package:
+    name: Package and public tree
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Install test tooling
+        run: python -m pip install --disable-pip-version-check pytest
+
+      - name: Validate manifests and public README
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          paths = subprocess.check_output(
+              ["git", "ls-files", "*.json"], text=True
+          ).splitlines()
+          for path in paths:
+              json.loads(Path(path).read_text(encoding="utf-8"))
+
+          package = json.loads(Path("package.json").read_text(encoding="utf-8"))
+          lock = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))
+          versions = [
+              package["version"],
+              lock["version"],
+              lock["packages"][""]["version"],
+              json.loads(Path("docs/portable/plugin.json").read_text(encoding="utf-8"))["version"],
+              json.loads(Path(".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"],
+              json.loads(Path(".codex-plugin/plugin.json").read_text(encoding="utf-8"))["version"],
+          ]
+          assert len(set(versions)) == 1, versions
+
+          readme = Path("README.md").read_text(encoding="utf-8")
+          for text in (
+              "npx session-handoff@latest setup",
+              "/plugin install session-handoff@yuzushi",
+              "codex plugin add session-handoff@yuzushi",
+          ):
+              assert text in readme, text
+          print(f"Validated {len(paths)} JSON files and README install paths.")
+          PY
+
+      - name: Check package tests
+        run: python -m pytest -q tests/test_package.py
+
+      - name: Check whitespace
+        run: git diff --check
+
+      - name: Check public tree
+        shell: bash
+        run: |
+          if [ -n "$(git ls-files 'handoffs/**')" ]; then
+            echo "::error::Internal handoffs must not be tracked in the public repository."
+            exit 1
+          fi
+          if [ -n "$(git ls-files '.internal/**')" ]; then
+            echo "::error::.internal/ must not be tracked in the public repository."
+            exit 1
+          fi
+
+      - name: Check npm package contents
+        run: npm pack --dry-run --ignore-scripts

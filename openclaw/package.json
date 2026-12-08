@@ -1,0 +1,36 @@
+{
+  "name": "comprex-session-openclaw",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Comprex session plugin for OpenClaw",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.12.5"
+  },
+  "devDependencies": {
+    "openclaw": "2026.12.5",
+    "typescript": "^5.9.0",
+    "@types/node": "^24.0.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "openclaw": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.12.5",
+      "minGatewayVersion": "2026.12.5"
+    },
+    "build": {
+      "openclawVersion": "2026.12.5",
+      "pluginSdkVersion": "2026.12.5"
+    }
+  }
+}

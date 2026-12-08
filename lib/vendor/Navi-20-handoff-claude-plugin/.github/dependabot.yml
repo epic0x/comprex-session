@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Keeps the pinned GitHub Actions commits in .github/workflows up to date.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # package.json has no dependencies today; this watches it in case any are added.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly

@@ -1,0 +1,77 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.8", "3.11", "3.13"]
+        exclude:
+          # 3.8 is not available on the arm64 macOS runners.
+          - os: macos-latest
+            python: "3.8"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: session_weight (arithmetic, gate, the three traps)
+        run: python tests/test_session_weight.py
+      - name: handoff (export, naming, plugin hook, chain log)
+        run: python tests/test_handoff.py
+      - name: compat (syntax floor, entry points, installer dry-run)
+        env:
+          # The matrix already covers versions; recursing into other interpreters
+          # on the runner would just re-run the same suites.
+          HANDOFF_NO_RECURSE: "1"
+        run: python tests/test_compat.py
+
+  install-uninstall:
+    # The installer is the part a user runs first, so exercise it against a real
+    # (empty) HERMES_HOME on every platform rather than trusting the dry run.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: dry run changes nothing
+        shell: bash
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home"
+          mkdir -p "$HERMES_HOME/skills" "$HERMES_HOME/plugins"
+          python install.py --dry-run
+          test -z "$(ls -A "$HERMES_HOME/skills")" || { echo "dry run wrote something"; exit 1; }
+      - name: install, then check, then uninstall
+        shell: bash
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home"
+          python install.py
+          test -f "$HERMES_HOME/skills/productivity/long-session-handoff/SKILL.md"
+          test -f "$HERMES_HOME/skills/productivity/long-session-handoff/scripts/session_weight.py"
+          test -f "$HERMES_HOME/plugins/session-weight-watch/plugin.yaml"
+          grep -q "session-weight-watch" "$HERMES_HOME/config.yaml"
+          python install.py --check
+          python install.py            # installing twice must be a no-op
+          python install.py --uninstall
+          test ! -d "$HERMES_HOME/skills/productivity/long-session-handoff"
+          test ! -d "$HERMES_HOME/plugins/session-weight-watch"
+      - name: scripts run against an empty store without crashing
+        shell: bash
+        run: |
+          export HERMES_HOME="$RUNNER_TEMP/empty-home"
+          mkdir -p "$HERMES_HOME"
+          python skill/long-session-handoff/scripts/session_weight.py --list || true
+          python skill/long-session-handoff/scripts/dump_parent_session.py nosuch || true

@@ -1,0 +1,21 @@
+{
+  "name": "handoff",
+  "version": "1.1.0",
+  "license": "MIT",
+  "description": "Automatic session handoff: writes handoff.md when Claude compacts and makes Claude read it right after, so work continues without repeating failed approaches. Also adds /handoff.",
+  "author": {
+    "name": "Naveen"
+  },
+  "homepage": "https://github.com/Navi-20/handoff-claude-plugin",
+  "repository": "https://github.com/Navi-20/handoff-claude-plugin",
+  "keywords": [
+    "handoff",
+    "compaction",
+    "compact",
+    "context",
+    "session-memory",
+    "memory",
+    "hooks",
+    "failed-attempts"
+  ]
+}

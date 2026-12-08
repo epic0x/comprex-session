@@ -1,0 +1,10 @@
+# Our code is scanned with the default rules.
+# lib/vendor holds reference copies of other projects. It was scanned before it was
+# copied in, and files that tripped the scan were dropped. It is allowlisted here so
+# example strings in upstream docs do not fail our checks.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "vendored reference code"
+paths = ['''lib/vendor/''']

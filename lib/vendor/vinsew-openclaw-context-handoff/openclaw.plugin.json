@@ -1,0 +1,53 @@
+{
+  "id": "openclaw-context-handoff",
+  "name": "Context Handoff",
+  "version": "1.0.7",
+  "description": "Context Handoff for OpenClaw: context ratio injection, threshold alerts, and handoff policy injection.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "showAlways": {
+        "type": "boolean",
+        "description": "是否每轮都显示百分比（false=仅超阈值时显示）"
+      },
+      "warnPercent": {
+        "type": "number",
+        "description": "警告阈值百分比，默认 50"
+      },
+      "criticalPercent": {
+        "type": "number",
+        "description": "强制提醒阈值百分比，默认 75"
+      },
+      "handoffEnabled": {
+        "type": "boolean",
+        "description": "是否在 system prompt 中注入 handoff 规则，默认 true"
+      },
+      "handoffDir": {
+        "type": "string",
+        "description": "交接文件目录（工作区相对路径）"
+      },
+      "handoffFilePrefix": {
+        "type": "string",
+        "description": "交接文件名前缀，默认 context-handoff"
+      },
+      "handoffUseTimestamp": {
+        "type": "boolean",
+        "description": "文件名是否带时间戳后缀，默认 true"
+      },
+      "handoffInstruction": {
+        "type": "string",
+        "description": "handoff 规则提示模板（必须明确“仅在用户明确继续意图时才读取交接文件”；插件会自动附加内部验证标记）"
+      }
+    }
+  },
+  "uiHints": {
+    "warnPercent": { "label": "Warning Threshold (%)", "placeholder": "50" },
+    "criticalPercent": { "label": "Critical Threshold (%)", "placeholder": "75" },
+    "handoffEnabled": { "label": "Enable Continuation Policy Injection", "placeholder": "true" },
+    "handoffDir": { "label": "Handoff Dir (relative)", "placeholder": "memory/handoff" },
+    "handoffFilePrefix": { "label": "Handoff Filename Prefix", "placeholder": "context-handoff" },
+    "handoffUseTimestamp": { "label": "Handoff Filename With Timestamp", "placeholder": "true" },
+    "handoffInstruction": { "label": "Continuation Policy Instruction", "placeholder": "默认不自动读取交接；仅当用户说“继续/接着聊/resume”时读取最新文件" }
+  }
+}

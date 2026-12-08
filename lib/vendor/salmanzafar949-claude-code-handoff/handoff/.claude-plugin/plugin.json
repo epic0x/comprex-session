@@ -1,0 +1,12 @@
+{
+  "name": "handoff",
+  "version": "0.1.2",
+  "description": "Before the context fills up, the agent writes a handoff, the context is cleared, and it takes off from that handoff instead of a generic summary",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": {
+    "name": "Salman Zafar",
+    "url": "https://github.com/salmanzafar949"
+  },
+  "repository": "https://github.com/salmanzafar949/claude-code-handoff"
+}
